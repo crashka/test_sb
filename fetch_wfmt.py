@@ -1,76 +1,30 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
 
-import datetime as dt
+"""Special script for downloading WFMT playlists using SeleniumBase.  LATER, integrate as
+an alternate download mechanism (configurable by station)!!!
+"""
+
 from numbers import Number
+from datetime import datetime, timedelta
 import random
+import json
 import time
 import sys
 
 from seleniumbase import Driver
 
-# same as ISO 8601
-STD_DATE_FMT  = '%Y-%m-%d'
-STD_TIME_FMT  = '%H:%M:%S'
-STD_TIME_FMT2 = '%H:%M'
-
-def str2date(datestr: str, fmt: str = STD_DATE_FMT) -> dt.date:
-    """Convert string to ``dt.date`` object (default format: Y-m-d)
-    """
-    if not str:
-        return None
-    return dt.datetime.strptime(datestr, fmt).date()
-
-def date2str(date: dt.date, fmt: str = STD_DATE_FMT) -> str:
-    """Return string representation of date 
-    :param date: dt.date object
-    :param fmt: [optional] defaults to Y-m-d
-    :return: string
-    """
-    return date.strftime(fmt)
-
-def typecast(val: str) -> str | Number | bool:
-    """Simple logic for casting a string value to the appropriate type; usable for
-    parameters coming from a program command line or HTML form
-    """
-    if val.isdecimal():
-        return int(val)
-    if val.isnumeric():
-        return float(val)
-    if val.lower() in ['false', 'f', 'no', 'n']:
-        return False
-    if val.lower() in ['true', 't', 'yes', 'y']:
-        return True
-    if val.lower() in ['null', 'none', 'nil']:
-        return None
-    return val if len(val) > 0 else None
-
-def parse_argv(argv: list[str]) -> tuple[list, dict]:
-    """Takes a list of arguments (typically a slice of sys.argv), which may be a
-    combination of bare agruments or kwargs-style constructions (e.g. "key=value") and
-    returns a tuple of ``args`` and ``kwargs``.  For both ``args`` and ``kwargs``, we
-    attempt to cast the value to the proper type (e.g. int, float, bool, or None).
-    """
-    args = []
-    kwargs = {}
-    args_done = False
-    for arg in argv:
-        if not args_done:
-            if '=' not in arg:
-                args.append(typecast(arg))
-                continue
-            else:
-                args_done = True
-        kw, val = arg.split('=', 1)
-        kwargs[kw] = typecast(val)
-
-    return args, kwargs
+from cm.utils import str2date, date2str
 
 ########
 # main #
 ########
 
+from ckautils import typecast, parse_argv
+
 SLEEP_MIN = 1.0
+STATUS_OK = "ok"
+TS_FMT    = '%Y%m%d_%H%M%S'
 
 def sleep_rnd() -> None:
     """Sleep for a random amount of time, greater than ``SLEEP_MIN``.
@@ -92,22 +46,28 @@ def main() -> int:
     if len(args) > 0:
         args_str = ' '.join(str(arg) for arg in args)
         raise RuntimeError("Unexpected argument(s): " + args_str)
-    start = str2date(kwargs.pop('start'))
+    start = str2date(kwargs.pop('start', None))
     if not start:
         raise RuntimeError("Start date must be specified")
-    end = str2date(kwargs.pop('end'))
-    if not end or end < start:
-        raise RuntimeError("Bad end date specified")
+    end = str2date(kwargs.pop('end', None))
+    if not end:
+        end = start
+    elif end < start:
+        raise RuntimeError("End date must be after start date")
     verbose = kwargs.pop('verbose', False)
 
     driver = Driver(uc=True, headless=True)
-    
+
+    playlists_info = {}
+    ts = datetime.now().strftime(TS_FMT)
+    playlists_file = f"WFMT_playlists-{ts}.json"
     day = start
-    oneday = dt.timedelta(days=1)
+    oneday = timedelta(days=1)
     while day <= end:
         pldate = date2str(day, '%m/%d/%Y')
         url = f'https://www.wfmt.com/schedule/?pldate={pldate}'
-        filename = f'{date2str(day)}.html'
+        datestr = date2str(day)
+        filename = f'{datestr}.html'
         if verbose:
             print(f"Fetching url: {url}...", end='', flush=True)
         driver.get(url)
@@ -115,10 +75,17 @@ def main() -> int:
             nbytes = f.write(driver.page_source)
         if verbose:
             print(f"{nbytes} bytes written")
+        playlists_info[datestr] = {
+            "file":   filename,
+            "size":   nbytes,
+            "status": STATUS_OK
+        }
         sleep_rnd()
         day += oneday
 
     driver.quit()
+    with open(playlists_file, 'w') as f:
+        json.dump(playlists_info, f, indent=2)
     return 0
 
 if __name__ == '__main__':

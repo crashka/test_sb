@@ -1,0 +1,3 @@
+seleniumbase
+git+https://github.com/crashka/ckautils
+git+https://github.com/crashka/cm
